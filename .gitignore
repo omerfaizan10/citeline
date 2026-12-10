@@ -44,6 +44,9 @@ next-env.d.ts
 /AGENTS.md
 /CLAUDE.md
 
+# internal notes - never publish
+/vault/
+
 # ingestion pipeline (raw PDFs are re-downloadable; embeddings.json is
 # intentionally NOT ignored — it's committed so the deployed app has a
 # corpus to search without running Python at build time)

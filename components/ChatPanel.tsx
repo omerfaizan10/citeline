@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import MessageBubble from "./MessageBubble";
+import MessageBubble, { type PinnedPaper } from "./MessageBubble";
 import type { ChatMessage, Citation } from "@/lib/types";
 
 const EXAMPLE_PROMPTS = [
@@ -22,6 +22,7 @@ export default function ChatPanel({
   const [input, setInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pinnedPaper, setPinnedPaper] = useState<PinnedPaper | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef("");
 
@@ -53,7 +54,11 @@ export default function ChatPanel({
       const res = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, history }),
+        body: JSON.stringify({
+          question,
+          history,
+          focusPaperId: pinnedPaper?.id,
+        }),
       });
 
       if (!res.ok || !res.body) {
@@ -67,6 +72,7 @@ export default function ChatPanel({
       const citations: Citation[] = citationsHeader
         ? JSON.parse(decodeURIComponent(citationsHeader))
         : [];
+      const readPaperId = res.headers.get("X-Read-Paper") || undefined;
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -91,6 +97,7 @@ export default function ChatPanel({
           role: "assistant",
           content: answerRef.current,
           citations,
+          readPaperId,
         };
         return copy;
       });
@@ -144,9 +151,9 @@ export default function ChatPanel({
                 Ask the papers.
               </h2>
               <p className="mt-2 max-w-md text-[0.92rem] leading-relaxed text-muted">
-                Questions are answered strictly from the excerpts retrieved out
-                of the corpus in the sidebar: a small, working example of
-                retrieval-augmented generation.
+                Questions are answered strictly from the papers in the
+                sidebar. Ask about one paper and it reads that paper in full;
+                press Focus on a source to keep asking about it.
               </p>
               <div className="mt-5 flex flex-wrap gap-2">
                 {EXAMPLE_PROMPTS.map((prompt) => (
@@ -167,6 +174,12 @@ export default function ChatPanel({
               key={i}
               message={message}
               isStreaming={isStreaming && i === messages.length - 1}
+              pinnedPaperId={pinnedPaper?.id ?? null}
+              onTogglePin={(paper) =>
+                setPinnedPaper((current) =>
+                  current?.id === paper.id ? null : paper,
+                )
+              }
             />
           ))}
 
@@ -179,6 +192,20 @@ export default function ChatPanel({
       </div>
 
       <div className="border-t border-border px-5 py-4 md:px-8">
+        {pinnedPaper && (
+          <div className="mx-auto mb-2 flex max-w-[680px] items-center gap-2 text-[0.75rem] text-muted">
+            <span className="shrink-0">Focused on</span>
+            <span className="truncate text-foreground">
+              {pinnedPaper.title}
+            </span>
+            <button
+              onClick={() => setPinnedPaper(null)}
+              className="ml-auto shrink-0 rounded-full border border-border px-2.5 py-1 text-[0.72rem] text-muted-2 hover:border-accent hover:text-accent"
+            >
+              Clear
+            </button>
+          </div>
+        )}
         <form
           onSubmit={(e) => {
             e.preventDefault();

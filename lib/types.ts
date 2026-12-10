@@ -26,6 +26,8 @@ export type ChatMessage = {
   role: "user" | "assistant";
   content: string;
   citations?: Citation[];
+  // arXiv id of the paper the model read in full for this answer, if any.
+  readPaperId?: string;
 };
 
 export type AskResponse = {

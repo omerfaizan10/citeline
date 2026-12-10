@@ -7,12 +7,15 @@ import {
 } from "@/lib/openai";
 import {
   adaptiveSearch,
+  pinnedSearch,
+  readPaper,
   toCitations,
   CorpusNotIngestedError,
 } from "@/lib/search";
 import { checkRateLimit, getClientKey } from "@/lib/rateLimit";
 import { recordEvent, type AskEvent } from "@/lib/stats";
 import type { ChatMessage } from "@/lib/types";
+import papers from "@/data/papers.json";
 
 export const runtime = "nodejs";
 
@@ -35,11 +38,11 @@ async function logRequest(
   await recordEvent({ ...entry, timestamp: new Date().toISOString() });
 }
 
-const SYSTEM_PROMPT = `You are Citeline, a research assistant that answers questions strictly using the excerpts provided below, drawn from a fixed corpus of machine learning papers.
+const SYSTEM_PROMPT = `You are Citeline, a research assistant that answers questions strictly using the source text provided below (either the full text of one paper, short excerpts, or both), drawn from a fixed corpus of machine learning papers.
 
 Rules:
-- Answer only from the excerpts. Do not use outside knowledge, even if you recognize the paper.
-- If the excerpts don't contain enough information to answer, say so plainly instead of guessing.
+- Answer only from the provided text. Do not use outside knowledge, even if you recognize the paper.
+- If the provided text doesn't contain enough information to answer, say so plainly instead of guessing.
 - Write like a knowledgeable colleague explaining a paper, not like a search engine: clear, precise, no filler, no bullet-point-only answers unless the question calls for a list.
 - Do not invent citation markers like [1] in your prose. The sources are shown separately in the UI; just refer to papers by name when useful.
 - Keep answers focused. A few tight paragraphs beats an exhaustive essay.
@@ -66,7 +69,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { question?: string; history?: ChatMessage[] };
+  let body: {
+    question?: string;
+    history?: ChatMessage[];
+    focusPaperId?: string;
+  };
   try {
     body = await req.json();
   } catch {
@@ -108,12 +115,29 @@ export async function POST(req: NextRequest) {
     });
     const queryEmbedding = embeddingResponse.data[0].embedding;
 
-    const matches = adaptiveSearch(queryEmbedding, 6);
+    // A pinned paper (the "Focus" button) skips the dominance guess entirely.
+    // Ignore ids that aren't in the corpus rather than erroring.
+    const pinned = papers.find((p) => p.id === body.focusPaperId);
+    const { matches, focusPaperId } = pinned
+      ? pinnedSearch(pinned.id, queryEmbedding)
+      : adaptiveSearch(queryEmbedding, 6);
     const citations = toCitations(matches).slice(0, 5);
 
-    const context = matches
+    // When the question is about one paper, the model reads that paper's
+    // full text (in document order) rather than a dozen isolated excerpts,
+    // so it can follow the method, experiments, and caveats as written.
+    // Excerpts from other papers ride along in case the focus guess was a
+    // close neighbor of the paper actually meant.
+    const excerpts = (focusPaperId
+      ? matches.filter((c) => c.paperId !== focusPaperId)
+      : matches
+    )
       .map((chunk, i) => `[Excerpt ${i + 1}, ${chunk.paperId}]\n${chunk.text}`)
       .join("\n\n");
+    const context = focusPaperId
+      ? `[Full text, ${focusPaperId}]\n${readPaper(focusPaperId, queryEmbedding)}` +
+        (excerpts ? `\n\n${excerpts}` : "")
+      : excerpts;
 
     const messages: {
       role: "system" | "user" | "assistant";
@@ -123,7 +147,7 @@ export async function POST(req: NextRequest) {
       ...history.map((turn) => ({ role: turn.role, content: turn.content })),
       {
         role: "user",
-        content: `Excerpts:\n\n${context}\n\nQuestion: ${question}`,
+        content: `Source text:\n\n${context}\n\nQuestion: ${question}`,
       },
     ];
 
@@ -176,6 +200,8 @@ export async function POST(req: NextRequest) {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
         "X-Citations": encodeURIComponent(JSON.stringify(citations)),
+        // Which paper (if any) the model read in full, for the UI label.
+        "X-Read-Paper": focusPaperId ?? "",
       },
     });
   } catch (err) {

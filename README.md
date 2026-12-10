@@ -35,14 +35,20 @@ in the corpus.
    papers from the first pass are kept alongside as a hedge, in case that
    "dominant" guess was really a very close neighbor instead of the right
    paper.
-3. **Generation.** The top excerpts are handed to `gpt-4o-mini` with a
-   system prompt that forbids answering from anything the model already
-   knows about these papers, only the retrieved text. The answer streams
-   back to the browser token by token.
+3. **Generation.** When one paper dominates, `gpt-4o-mini` reads that
+   paper's full text in document order (chunks stitched back together with
+   their overlaps removed), plus the runner-up excerpts. Papers longer than
+   about 30k tokens (14 of 131) keep their opening section and their most
+   relevant chunks, with `[...]` marking skipped text. Broad questions
+   across papers get the top excerpts only. Either way, a system prompt
+   forbids answering from anything the model already knows about these
+   papers, only the text it was given. The answer streams back to the
+   browser token by token.
 
 Every citation chip in the UI shows its cosine-similarity score and expands
 to the exact excerpt that was retrieved, so the retrieval step isn't a black
-box: you can see precisely what the model was and wasn't given.
+box: you can see which passages matched best. For single-paper questions
+the model also had the rest of that paper.
 
 ## Does the retrieval actually work?
 

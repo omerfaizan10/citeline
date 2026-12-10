@@ -3,6 +3,8 @@ import {
   cosineSimilarity,
   toCitations,
   findDominantPaper,
+  selectForReading,
+  joinChunks,
   type ScoredChunk,
 } from "@/lib/search";
 
@@ -120,5 +122,53 @@ describe("findDominantPaper", () => {
     ];
     // Neither reaches minCount=3, so still null even though it's a tie.
     expect(findDominantPaper(chunks, 3)).toBeNull();
+  });
+});
+
+describe("selectForReading", () => {
+  it("returns every chunk in document order when the paper fits the budget", () => {
+    const chunks = [2, 0, 1].map((i) =>
+      makeChunk({ chunkIndex: i, score: i / 10 }),
+    );
+    expect(selectForReading(chunks, 5).map((c) => c.chunkIndex)).toEqual([
+      0, 1, 2,
+    ]);
+  });
+
+  it("keeps the opening chunks plus the most relevant ones for long papers", () => {
+    const chunks = Array.from({ length: 20 }, (_, i) =>
+      makeChunk({ chunkIndex: i, score: i === 15 ? 0.99 : i === 9 ? 0.9 : 0.1 }),
+    );
+    expect(selectForReading(chunks, 6).map((c) => c.chunkIndex)).toEqual([
+      0, 1, 2, 3, 9, 15,
+    ]);
+  });
+});
+
+describe("joinChunks", () => {
+  const overlap = "the shared overlap region that both chunks contain verbatim, long enough to probe";
+
+  it("strips the overlap that ingestion repeats between adjacent chunks", () => {
+    const joined = joinChunks([
+      { chunkIndex: 0, text: "Opening sentence. " + overlap },
+      { chunkIndex: 1, text: overlap + " Closing sentence." },
+    ]);
+    expect(joined).toBe("Opening sentence. " + overlap + " Closing sentence.");
+  });
+
+  it("marks skipped text between non-adjacent chunks", () => {
+    const joined = joinChunks([
+      { chunkIndex: 0, text: "First part." },
+      { chunkIndex: 5, text: "Later part." },
+    ]);
+    expect(joined).toBe("First part.\n\n[...]\n\nLater part.");
+  });
+
+  it("falls back to a newline join when no overlap is found", () => {
+    const joined = joinChunks([
+      { chunkIndex: 0, text: "a".repeat(100) },
+      { chunkIndex: 1, text: "b".repeat(100) },
+    ]);
+    expect(joined).toBe("a".repeat(100) + "\n" + "b".repeat(100));
   });
 });
